@@ -1,0 +1,13 @@
+# Started by udev (SYSTEMD_USER_WANTS) when a Yealink WPP30 pod is plugged in.
+# The program exits by itself about a minute after the pod has been unplugged.
+[Unit]
+Description=Yealink WPP30 tray icon
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+
+[Service]
+ExecStart=/usr/bin/wpp30-indicator --background
+Restart=no
+Slice=app.slice

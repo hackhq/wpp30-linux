@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || true
+    # give the logged-in user access to a pod that is already plugged in
+    udevadm trigger --action=change --subsystem-match=hidraw || true
+fi

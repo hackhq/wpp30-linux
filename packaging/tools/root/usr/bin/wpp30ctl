@@ -1,0 +1,405 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""wpp30ctl - status, room information and mode control for a Yealink WPP30 pod.
+
+    wpp30ctl status [--json]     current mode, camera and sound card
+    wpp30ctl info   [--json]     pod and room details read from the pod
+    wpp30ctl mode byod|cast      switch now: BYOD (room camera/mic/speaker) or screen casting only
+    wpp30ctl autostart [on|off]  whether BYOD is enabled automatically when the pod is plugged in
+    wpp30ctl watch               print a status line whenever the state changes
+
+Switching while the pod is connected in BYOD mode is instant and needs no privileges: it uses
+the pod's own BYOD on/off command, the USB devices stay connected. Enabling BYOD on a pod that
+is in its casting USB mode makes the pod reconnect and goes through polkit.
+"""
+import argparse, glob, json, os, re, select, struct, subprocess, sys, time
+
+VID, PID = '6993', 'b090'
+CASTING, DOCK = 220, 658                     # wTotalLength of the two configuration descriptors
+DISABLED_FLAG = '/etc/wpp30/disabled'
+HELPER_STATE = '/run/wpp30.json'
+MODE_HELPER = '/usr/lib/wpp30/wpp30-mode'
+REPORT_LEN = 1024
+
+
+# --------------------------------------------------------------------------- USB / system state
+
+def find_pod():
+    """sysfs directory of the pod's usb_device, or None."""
+    for d in glob.glob('/sys/bus/usb/devices/*'):
+        try:
+            if open(d + '/idVendor').read().strip() == VID and \
+               open(d + '/idProduct').read().strip() == PID:
+                return d
+        except OSError:
+            continue
+    return None
+
+
+def personality(dev):
+    try:
+        desc = open(dev + '/descriptors', 'rb').read()
+        total = struct.unpack('<H', desc[20:22])[0]
+    except (OSError, struct.error):
+        return 'unknown'
+    return {CASTING: 'casting', DOCK: 'byod'}.get(total, 'unknown')
+
+
+def autostart():
+    return not os.path.exists(DISABLED_FLAG)
+
+
+def helper_state():
+    try:
+        with open(HELPER_STATE) as f:
+            return json.load(f), os.path.getmtime(HELPER_STATE)
+    except (OSError, ValueError):
+        return {}, 0
+
+
+def camera_node():
+    for v in sorted(glob.glob('/sys/class/video4linux/video*')):
+        try:
+            if 'Yealink' in open(v + '/name').read() and open(v + '/index').read().strip() == '0':
+                return '/dev/' + os.path.basename(v)
+        except OSError:
+            continue
+    return None
+
+
+def sound_card():
+    try:
+        for line in open('/proc/asound/cards'):
+            m = re.match(r'\s*(\d+)\s+\[(\S+)\s*\]: USB-Audio - Yealink', line)
+            if m:
+                return {'index': int(m.group(1)), 'id': m.group(2)}
+    except OSError:
+        pass
+    return None
+
+
+def status():
+    dev = find_pod()
+    st, mtime = helper_state()
+    now = time.time()
+    out = {'present': bool(dev), 'autostart': autostart(), 'usb_mode': None,
+           'byod_open': None, 'camera': None, 'sound_card': None}
+    gave_up = now < st.get('give_up_until', 0)
+    if not dev:
+        # the pod is off the bus for ~8 s while it changes USB mode
+        out['state'] = 'switching' if now - mtime < 15 else 'absent'
+        return out
+    out['usb_mode'] = personality(dev)
+    out['camera'] = camera_node()
+    out['sound_card'] = sound_card()
+    if out['usb_mode'] == 'byod':
+        try:
+            hid = Hid()
+            try:
+                out['byod_open'] = hid.byod_get()
+            finally:
+                hid.close()
+        except PodError:
+            pass                     # no HID access: assume BYOD is on
+        out['state'] = 'byod-off' if out['byod_open'] is False else 'byod'
+    elif out['usb_mode'] == 'casting':
+        out['state'] = 'switching' if out['autostart'] and not gave_up else 'casting'
+    else:
+        out['state'] = 'unknown'
+    if gave_up:
+        out['note'] = 'BYOD could not be enabled; replug the pod to try again'
+    return out
+
+
+STATE_TEXT = {
+    'absent': 'Pod not connected',
+    'switching': 'Switching mode...',
+    'byod': 'BYOD on: room camera, microphone and speaker available',
+    'byod-off': 'BYOD off: screen casting only',
+    'casting': 'Screen casting only',
+    'unknown': 'Pod connected, mode unknown',
+}
+
+
+def print_status(s):
+    print(STATE_TEXT[s['state']])
+    print(f'  BYOD at plug-in: {"on" if s["autostart"] else "off"}')
+    if s['present']:
+        print(f'  USB mode:        {s["usb_mode"]}')
+        print(f'  camera:          {s["camera"] or "-"}')
+        card = s['sound_card']
+        print(f'  sound card:      {"card %d [%s]" % (card["index"], card["id"]) if card else "-"}')
+    if s.get('note'):
+        print(f'  note:            {s["note"]}')
+
+
+# --------------------------------------------------------------------------- pod queries (HID)
+
+class PodError(Exception):
+    pass
+
+
+def find_hidraw():
+    for h in sorted(glob.glob('/sys/class/hidraw/hidraw*')):
+        real = os.path.realpath(h + '/device')
+        try:
+            uevent = open(real + '/uevent').read().upper()
+        except OSError:
+            continue
+        if f'0000{VID.upper()}:0000{PID.upper()}' in uevent and ':1.1/' in real + '/':
+            return '/dev/' + os.path.basename(h)
+    return None
+
+
+class Hid:
+    """The two vendor channels on the pod's HID interface 1 (read-only queries only)."""
+
+    def __init__(self):
+        node = find_hidraw()
+        if not node:
+            raise PodError('pod not connected')
+        try:
+            self.fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
+        except PermissionError:
+            raise PodError(f'no access to {node} (replug the pod after installing, or use sudo)')
+        except OSError as e:
+            raise PodError(f'cannot open {node}: {e.strerror}')
+        self.sid = 0
+
+    def close(self):
+        os.close(self.fd)
+
+    def _read(self, timeout):
+        end = time.time() + timeout
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                return
+            r, _, _ = select.select([self.fd], [], [], left)
+            if not r:
+                return
+            try:
+                data = os.read(self.fd, REPORT_LEN + 1)
+            except BlockingIOError:
+                continue
+            except OSError as e:
+                raise PodError(f'pod went away while reading ({e.strerror})')
+            if data:
+                yield data
+
+    def gadget(self, typ, payload=b'', timeout=1.5):
+        """Request on the report-0x01 channel; returns the reply frame or None."""
+        self.sid = (self.sid + 1) & 0xffff
+        frame = struct.pack('<BBHIHHI', 0x01, typ, self.sid, 0x118, 0x118, 0, 0) + payload
+        os.write(self.fd, frame.ljust(REPORT_LEN, b'\0'))
+        for f in self._read(timeout):
+            if f[0] == 0x01 and f[1] == typ and struct.unpack('<H', f[2:4])[0] == self.sid:
+                return f
+        return None
+
+    def _byod_event(self, typ, payload, timeout):
+        """BYOD commands are answered with an event (0x32 open .. 0x35 unsupported)."""
+        self.sid = (self.sid + 1) & 0xffff
+        frame = struct.pack('<BBHIHHI', 0x01, typ, self.sid, 0x118, 0x118, 0, 0) + payload
+        os.write(self.fd, frame.ljust(REPORT_LEN, b'\0'))
+        for f in self._read(timeout):
+            if f[0] == 0x01 and f[1] == 0x64:
+                ev = struct.unpack('<I', f[0x10:0x14])[0]
+                if 0x32 <= ev <= 0x35:
+                    return ev
+        return None
+
+    def byod_get(self, timeout=1.0):
+        """True = BYOD open, False = closed/disabled, None = no answer."""
+        ev = self._byod_event(0x33, b'', timeout)
+        return None if ev is None else ev == 0x32
+
+    def byod_set(self, on, timeout=2.0):
+        ev = self._byod_event(0x32, struct.pack('<I', 1 if on else 0), timeout)
+        return None if ev is None else ev == 0x32
+
+    def c8(self, cmd, body, timeout=1.5):
+        """Request on the report-0xc8 channel; returns the reassembled reply body or None."""
+        tag = int(time.time() * 1000) & 0x7fff
+        msg = struct.pack('<HH', cmd, tag) + body
+        os.write(self.fd, (b'\xc8\x13' + struct.pack('<H', len(msg)) + msg).ljust(REPORT_LEN, b'\0'))
+        buf = None
+        for f in self._read(timeout):
+            if f[0] != 0xc8:
+                continue
+            if f[1] & 1:
+                buf = b''
+            if buf is None:
+                continue
+            upto = struct.unpack('<H', f[2:4])[0]
+            buf += f[4:4 + (upto - len(buf))]
+            if f[1] & 2:
+                if len(buf) >= 4 and struct.unpack('<HH', buf[:4]) == (cmd, tag):
+                    return buf[4:]
+                buf = None
+        return None
+
+    def read_file(self, name, file_id):
+        r = self.c8(0x0280, struct.pack('<III', 0x90, file_id, 0) + name.encode().ljust(0x90, b'\0'))
+        if not r or len(r) < 12:
+            return None
+        _, handle, size = struct.unpack('<III', r[:12])
+        data = self.c8(0x0281, struct.pack('<III', 0, handle, 0))
+        self.c8(0x0282, struct.pack('<III', 0, handle, 0))
+        if data is None:
+            return None
+        return data[12:12 + size].decode('utf-8', 'replace')
+
+
+def cstr(buf, off, length):
+    return buf[off:off + length].split(b'\0')[0].decode('ascii', 'replace')
+
+
+def parse_conf(text):
+    out = {}
+    for line in (text or '').splitlines():
+        if '=' in line:
+            k, v = line.split('=', 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def pod_info():
+    hid = Hid()
+    try:
+        info = {}
+        f = hid.gadget(0x1e, b'\x00\x00\x00\x3c' + b'1.3.1.69')
+        if f:
+            mac = cstr(f, 0x7c, 16)
+            info.update(pod_hardware=cstr(f, 0x2c, 32), pod_firmware=cstr(f, 0x4c, 16),
+                        pod_ip=cstr(f, 0x5c, 16), room_ip=cstr(f, 0x6c, 16),
+                        pod_mac=':'.join(mac[i:i + 2] for i in range(0, len(mac), 2)))
+        f = hid.gadget(0x28)
+        if f:
+            info['wifi_network'] = cstr(f, 0x18, 64)
+        net = parse_conf(hid.read_file('net.cfg', 0x0c))
+        host = parse_conf(hid.read_file('host.conf', 0x0d))
+        if net:
+            info['room_device'] = net.get('hostdevice')
+            info['room_name'] = net.get('setting.site_name')
+        if host:
+            info['room_byod_enabled'] = host.get('tmp.wpp.dev.byod.switch') == '1'
+            info['share_resolution'] = host.get('tmp.wpp.dev.resolution')
+        if not info:
+            raise PodError('the pod did not answer')
+        return info
+    finally:
+        hid.close()
+
+
+INFO_LABELS = [('room_name', 'Room'), ('room_device', 'Room device'),
+               ('room_byod_enabled', 'BYOD enabled in room'), ('wifi_network', 'Pod Wi-Fi network'),
+               ('share_resolution', 'Share resolution'), ('pod_firmware', 'Pod firmware'),
+               ('pod_hardware', 'Pod hardware'), ('pod_mac', 'Pod MAC'), ('pod_ip', 'Pod IP'),
+               ('room_ip', 'Room device IP')]
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_status(a):
+    s = status()
+    print(json.dumps(s)) if a.json else print_status(s)
+    return 0
+
+
+def cmd_info(a):
+    try:
+        info = pod_info()
+    except PodError as e:
+        if a.json:
+            print(json.dumps({'error': str(e)}))
+        else:
+            print(f'wpp30ctl: {e}', file=sys.stderr)
+        return 1
+    if a.json:
+        print(json.dumps(info))
+    else:
+        for key, label in INFO_LABELS:
+            if info.get(key) not in (None, ''):
+                val = info[key]
+                print(f'{label + ":":24}{"yes" if val is True else "no" if val is False else val}')
+    return 0
+
+
+def run_privileged(*args):
+    if not os.path.exists(MODE_HELPER):
+        sys.exit(f'wpp30ctl: {MODE_HELPER} is missing')
+    cmd = [MODE_HELPER, *args] if os.geteuid() == 0 else ['pkexec', MODE_HELPER, *args]
+    return subprocess.run(cmd).returncode
+
+
+def cmd_mode(a):
+    dev = find_pod()
+    if not dev:
+        print('wpp30ctl: pod not connected', file=sys.stderr)
+        return 1
+    if personality(dev) == 'byod':
+        try:
+            hid = Hid()
+            try:
+                result = hid.byod_set(a.target == 'byod')
+            finally:
+                hid.close()
+        except PodError as e:
+            print(f'wpp30ctl: {e}', file=sys.stderr)
+            return 1
+        if result is None:
+            print('wpp30ctl: the pod did not answer', file=sys.stderr)
+            return 1
+        if result != (a.target == 'byod'):
+            print('wpp30ctl: the pod refused to change mode', file=sys.stderr)
+            return 1
+        return 0
+    if a.target == 'cast':
+        return 0                     # casting USB mode: nothing to switch off
+    return run_privileged('byod')    # pod reconnects in BYOD mode
+
+
+def cmd_autostart(a):
+    if not a.value:
+        print('on' if autostart() else 'off')
+        return 0
+    return run_privileged('autostart-' + a.value)
+
+
+def cmd_watch(a):
+    last = None
+    while True:
+        s = status()
+        key = (s['state'], s['camera'], s['autostart'])
+        if key != last:
+            print(json.dumps(s) if a.json else
+                  f'{time.strftime("%H:%M:%S")} {STATE_TEXT[s["state"]]}', flush=True)
+            last = key
+        time.sleep(1)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog='wpp30ctl', description=__doc__.splitlines()[0].split(' - ')[1])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    for name, fn, hlp in (('status', cmd_status, 'USB mode, camera and sound card'),
+                          ('info', cmd_info, 'pod and room details'),
+                          ('watch', cmd_watch, 'follow state changes')):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument('--json', action='store_true')
+        p.set_defaults(fn=fn)
+    p = sub.add_parser('mode', help='switch between BYOD and screen casting now')
+    p.add_argument('target', choices=['byod', 'cast'])
+    p.set_defaults(fn=cmd_mode)
+    p = sub.add_parser('autostart', help='show or set whether BYOD starts when the pod is plugged in')
+    p.add_argument('value', nargs='?', choices=['on', 'off'])
+    p.set_defaults(fn=cmd_autostart)
+    a = ap.parse_args()
+    try:
+        return a.fn(a)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,2 @@
+# Yealink WPP30: start the tray icon in the user's desktop session when the pod is plugged in.
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="6993", ATTR{idProduct}=="b090", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="wpp30-indicator.service"

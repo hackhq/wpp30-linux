@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Yealink Room
+Comment=Tray icon for the Yealink WPP30 pod (stays only if a pod is connected at login)
+Exec=wpp30-indicator --background
+Icon=camera-web
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

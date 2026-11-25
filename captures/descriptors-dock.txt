@@ -1,0 +1,40 @@
+# dock personality descriptor map (wTotalLength=658, 11 interfaces)
+# Captured from /sys/bus/usb/devices/<dev>/descriptors while the pod was in dock mode
+# (entry condition: the pod's previous host was Windows; it lasts ~5 s on Linux).
+# Device: VID:PID 6993:b090, bcdDevice 0x0202, bcdUSB 2.10, single configuration.
+CONFIG   wTotalLength=658 bNumInterfaces=11
+  IF 0.0   class=0x08 MASS-STORAGE  sub=0x06 proto=0x50 eps=2
+      EP 0x81 IN  BULK maxpkt=512 interval=0
+      EP 0x01 OUT BULK maxpkt=512 interval=1
+  IF 1.0   class=0x03 HID           sub=0x01 proto=0x01 eps=2
+      EP 0x82 IN  INT  maxpkt=1024 interval=2
+      EP 0x02 OUT INT  maxpkt=1024 interval=2
+  IF 2.0   class=0xff VENDOR        sub=0x42 proto=0x03 eps=2      # iInterface "YealinkGalleryStream"
+      EP 0x83 IN  BULK maxpkt=512 interval=0
+      EP 0x03 OUT BULK maxpkt=512 interval=0
+  IF 3.0   class=0x03 HID           sub=0x00 proto=0x00 eps=1
+      EP 0x84 IN  INT  maxpkt=1024 interval=4
+  IF 4.0   class=0x01 AUDIO         sub=0x01 proto=0x00 eps=0      # audio control
+      (class-specific descriptor type 0x24, subtype 0x01)         # AC header
+      (class-specific descriptors: input/output terminals)
+  IF 5.0   class=0x01 AUDIO         sub=0x02 proto=0x00 eps=0      # streaming, alt 0
+  IF 5.1   class=0x01 AUDIO         sub=0x02 proto=0x00 eps=1
+      EP 0x04 IN  ISO  maxpkt=192 interval=4                      # "share" audio capture
+  IF 6.0   class=0x0e VIDEO(UVC)    sub=0x01 proto=0x00 eps=0      # VideoControl
+      (UVC VC header + camera/output terminals)
+  IF 7.0   class=0x0e VIDEO(UVC)    sub=0x02 proto=0x00 eps=1      # VideoStream
+      EP 0x85 IN  BULK maxpkt=512 interval=0                      # MJPEG 640x360
+  IF 8.0   class=0x01 AUDIO         sub=0x01 proto=0x00 eps=0      # audio control
+  IF 9.0   class=0x01 AUDIO         sub=0x02 proto=0x00 eps=0
+  IF 9.1   class=0x01 AUDIO         sub=0x02 proto=0x00 eps=1
+      EP 0x86 IN  ISO  maxpkt=192 interval=4                      # room microphone
+  IF 10.0  class=0x01 AUDIO         sub=0x02 proto=0x00 eps=0
+  IF 10.1  class=0x01 AUDIO         sub=0x02 proto=0x00 eps=1
+      EP 0x05 OUT ISO  maxpkt=192 interval=4                      # room speaker
+
+# Linux binding notes (from dmesg):
+#   uvcvideo 3-1:1.6: Found UVC 1.00 device Yealink Room (6993:b090)
+#   usb 3-1: 9:1: cannot get freq at ep 0x86      <- room mic, benign warning
+#   usb 3-1: 10:1: cannot get freq at ep 0x5      <- room speaker, benign warning
+#   /dev/videoN name: "Yealink Room: Yealink Room Camera" (VC/VS pair)
+#   negotiated format: MJPEG 640x360; buffers dequeue with 0 bytes; then EPROTO (-71)

@@ -1,0 +1,12 @@
+wpp30-indicator
+=======================
+Plug the WPP30 pod in: a camera icon appears in the system tray. Use its
+menu to switch BYOD on and off and to see the room you are connected to.
+"Details..." opens a small window with the same controls.
+
+The program is started when the pod is plugged in and quits a minute after
+it is unplugged; nothing runs in between. "Yealink Room" in the application
+menu opens the window by hand.
+
+On desktops without a system tray (stock GNOME without an AppIndicator
+extension) only the window is available.

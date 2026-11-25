@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload || true
+    # apply to a pod that is already plugged in
+    udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=6993 \
+        --attr-match=idProduct=b090 || true
+fi

@@ -1,0 +1,11 @@
+wpp30-byod
+==================
+Plug the WPP30 in. After 10-20 seconds (the pod reconnects once or twice on
+its own) the room camera ("Yealink Room Camera") and sound card
+("Yealink Room") appear.
+
+Tested with pod firmware 270.360.0.10 on Ubuntu 26.04. BYOD must be enabled
+on the room device the pod is paired with.
+
+Disable temporarily:   sudo mkdir -p /etc/wpp30 && sudo touch /etc/wpp30/disabled
+Logs:                  journalctl -t wpp30

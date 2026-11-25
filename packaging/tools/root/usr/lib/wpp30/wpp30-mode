@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Privileged part of wpp30ctl for a Yealink WPP30 pod.
+
+    wpp30-mode byod            enable BYOD at plug-in and switch a connected pod that is in its
+                               casting USB mode to BYOD now (the pod reconnects)
+    wpp30-mode autostart-on    enable BYOD automatically when the pod is plugged in (default)
+    wpp30-mode autostart-off   leave the pod in casting mode when it is plugged in
+
+The setting is the flag file /etc/wpp30/disabled, which the wpp30-byod helper
+honours. Run through pkexec by wpp30ctl; takes no other input than the command name.
+"""
+import glob, os, struct, subprocess, sys, syslog
+
+VID, PID = '6993', 'b090'
+FLAG_DIR = '/etc/wpp30'
+FLAG = FLAG_DIR + '/disabled'
+DOCK_HELPER = '/usr/lib/wpp30/wpp30-dock'
+DOCK = 658
+
+
+def find_pod():
+    for d in glob.glob('/sys/bus/usb/devices/*'):
+        try:
+            if open(d + '/idVendor').read().strip() == VID and \
+               open(d + '/idProduct').read().strip() == PID:
+                return os.path.realpath(d)
+        except OSError:
+            continue
+    return None
+
+
+def is_dock(dev):
+    try:
+        desc = open(dev + '/descriptors', 'rb').read()
+        return struct.unpack('<H', desc[20:22])[0] == DOCK
+    except (OSError, struct.error):
+        return False
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ('byod', 'autostart-on', 'autostart-off'):
+        sys.exit('usage: wpp30-mode byod|autostart-on|autostart-off')
+    if os.geteuid() != 0:
+        sys.exit('wpp30-mode: must run as root (use wpp30ctl)')
+    cmd = sys.argv[1]
+    syslog.openlog('wpp30', syslog.LOG_PID, syslog.LOG_DAEMON)
+
+    if cmd == 'autostart-off':
+        os.makedirs(FLAG_DIR, mode=0o755, exist_ok=True)
+        open(FLAG, 'a').close()
+        syslog.syslog('BYOD at plug-in: off')
+        return 0
+
+    try:
+        os.remove(FLAG)
+        syslog.syslog('BYOD at plug-in: on')
+    except FileNotFoundError:
+        pass
+    if cmd == 'byod':
+        dev = find_pod()
+        if dev and not is_dock(dev):
+            if not os.path.exists(DOCK_HELPER):
+                sys.exit('wpp30-mode: wpp30-byod is not installed')
+            subprocess.run([DOCK_HELPER, dev], check=False)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

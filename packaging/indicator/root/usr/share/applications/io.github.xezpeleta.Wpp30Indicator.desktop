@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Yealink Room
+Comment=BYOD status and switch for the Yealink WPP30 pod
+Exec=wpp30-indicator
+Icon=camera-web
+Categories=Utility;
+Keywords=yealink;wpp30;byod;camera;meeting;room;
+StartupNotify=false

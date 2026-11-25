@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Put a Yealink WPP30 pod into its BYOD ("dock") USB personality on Linux.
+
+The pod exposes the room camera, microphone and speaker as plain UVC / USB-Audio devices only
+to hosts that fetch its Microsoft OS 2.0 descriptor set after a bus reset and *before* the
+first SET_CONFIGURATION, which is what Windows does on every enumeration. Linux never sends
+that request, so the pod stays in (or falls back to) its "casting" personality (no camera).
+
+Called by udev with the sysfs path of the pod's usb_device:
+
+  casting personality
+      Set authorized_default=0 on the pod's USB bus (so the kernel will leave the re-enumerated
+      pod unconfigured), then send the request. The pod drops off the bus and comes back about
+      8 seconds later in the dock personality.
+  dock personality, not yet configured
+      Send the request, authorize the pod (the kernel then sends SET_CONFIGURATION) and restore
+      authorized_default. A systemd timer restores it after 25 s if the pod never comes back.
+  dock personality, already configured (e.g. the pod remembered dock mode across a replug)
+      Nothing can be done at this point; the pod falls back to casting after ~5 s and the
+      sequence above runs.
+
+If dock mode is lost right after an attempt, the helper retries; after three failures in a row
+it stops until the pod is plugged in again.
+
+The request is a standard, read-only descriptor read. Nothing is written to the pod.
+"""
+import ctypes, fcntl, json, os, struct, subprocess, sys, syslog, time
+
+USBDEVFS_CONTROL = 0xC0185500        # _IOWR('U', 0, struct usbdevfs_ctrltransfer), 64-bit
+MSOS2 = (0xC0, 0x01, 0x0000, 0x0007, 0x00A6)   # bmRequestType, bRequest, wValue, wIndex, wLength
+CASTING, DOCK = 220, 658             # wTotalLength of the two configuration descriptors
+STATE = '/run/wpp30.json'
+RETRY_WINDOW = 30                    # s: casting seen this soon after a dock attempt = failure
+MAX_FAILS = 3
+GIVE_UP = 120                        # s
+RESTORE_AFTER = 25                   # s: safety timer for authorized_default
+RESTORE_UNIT = 'wpp30-restore'
+SELF = os.path.abspath(__file__)
+
+
+def log(msg, prio=syslog.LOG_INFO):
+    syslog.syslog(prio, msg)
+    if sys.stderr.isatty():
+        print(msg, file=sys.stderr)
+
+
+def read(path, binary=False):
+    with open(path, 'rb' if binary else 'r') as f:
+        return f.read() if binary else f.read().strip()
+
+
+def write(path, value):
+    with open(path, 'w') as f:
+        f.write(value)
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(st):
+    tmp = STATE + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(st, f)
+    os.replace(tmp, STATE)
+
+
+def msos2(node, tries=10):
+    """Fetch the MS OS 2.0 descriptor set; returns the number of bytes read."""
+    rt, rq, val, idx, length = MSOS2
+    last = None
+    for _ in range(tries):
+        try:
+            fd = os.open(node, os.O_RDWR)
+        except OSError as e:
+            last = e
+            time.sleep(0.05)
+            continue
+        try:
+            buf = ctypes.create_string_buffer(length)
+            req = bytearray(struct.pack('<BBHHHI4xQ', rt, rq, val, idx, length, 1000,
+                                        ctypes.addressof(buf)))
+            return fcntl.ioctl(fd, USBDEVFS_CONTROL, req)
+        except OSError as e:
+            last = e
+            time.sleep(0.05)
+        finally:
+            os.close(fd)
+    raise last
+
+
+def restore_bus(st):
+    """Undo authorized_default=0 if this helper set it."""
+    hub = st.pop('hub', None)
+    if hub and st.pop('default_changed', False):
+        try:
+            write(hub + '/authorized_default', '1')
+            log(f'restored {hub}/authorized_default=1')
+        except OSError as e:
+            log(f'could not restore {hub}/authorized_default: {e}', syslog.LOG_ERR)
+        subprocess.run(['/usr/bin/systemctl', 'stop', RESTORE_UNIT + '.timer'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def hold_bus(dev, st):
+    """Make the pod's bus leave new devices unconfigured until the pod is back."""
+    hub = '/sys/bus/usb/devices/usb' + read(dev + '/busnum')
+    if read(hub + '/authorized_default') != '1':
+        # Something else (e.g. USBGuard) already keeps new devices unauthorized.
+        log(f'{hub}/authorized_default is not 1; leaving it alone', syslog.LOG_WARNING)
+        return
+    r = subprocess.run(['/usr/bin/systemd-run', '--quiet', '--collect',
+                        f'--on-active={RESTORE_AFTER}', '--unit=' + RESTORE_UNIT,
+                        SELF, '--restore'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise OSError('could not arm the restore timer; not touching authorized_default')
+    write(hub + '/authorized_default', '0')
+    st['hub'], st['default_changed'] = hub, True
+
+
+def on_casting(dev, node, st):
+    now = time.time()
+    if now - st.get('dock_attempt', 0) < RETRY_WINDOW:
+        st['fails'] = st.get('fails', 0) + 1
+        log(f'dock mode was lost right after an attempt (failure {st["fails"]})',
+            syslog.LOG_WARNING)
+        if st['fails'] >= MAX_FAILS:
+            st['give_up_until'] = now + GIVE_UP
+            st['fails'] = 0
+            log('giving up for now; replug the pod to try again', syslog.LOG_WARNING)
+    elif 'dock_attempt' in st:
+        st['fails'] = 0              # the last dock session held; this is a fresh plug
+    st.pop('dock_attempt', None)
+    if now < st.get('give_up_until', 0):
+        return
+    try:
+        hold_bus(dev, st)
+    except OSError as e:
+        log(f'cannot prepare the USB bus: {e}', syslog.LOG_ERR)
+        return
+    save_state(st)                   # before the request: the pod drops off the bus right after
+    try:
+        n = msos2(node)
+        log(f'casting personality: sent MS OS 2.0 request ({n} bytes); the pod will '
+            're-enumerate in dock mode in a few seconds')
+    except OSError as e:
+        log(f'casting personality: request ended with {e}')
+
+
+def on_dock(dev, node, st):
+    if read(dev + '/authorized') == '1':
+        restore_bus(st)
+        log('dock personality arrived already configured; waiting for the pod to fall back '
+            'to casting so it can be switched properly')
+        return
+    try:
+        n = msos2(node)
+        log(f'dock personality: sent MS OS 2.0 request before configuration ({n} bytes)')
+    except OSError as e:
+        log(f'dock personality: MS OS 2.0 request failed: {e}', syslog.LOG_WARNING)
+    finally:
+        try:
+            write(dev + '/authorized', '1')
+        except OSError as e:
+            log(f'could not authorize the pod: {e}', syslog.LOG_ERR)
+        restore_bus(st)
+    st['dock_attempt'] = time.time()
+
+
+def main():
+    syslog.openlog('wpp30', syslog.LOG_PID, syslog.LOG_DAEMON)
+    st = load_state()
+    if len(sys.argv) == 2 and sys.argv[1] == '--restore':
+        restore_bus(st)
+        save_state(st)
+        return 0
+    if len(sys.argv) != 2:
+        sys.exit('usage: wpp30-dock /sys/devices/.../usbX/X-Y | --restore')
+    dev = sys.argv[1]
+    try:
+        if os.path.exists('/etc/wpp30/disabled'):
+            restore_bus(st)
+            if read(dev + '/authorized') != '1':
+                write(dev + '/authorized', '1')
+            return 0
+        node = '/dev/bus/usb/%03d/%03d' % (int(read(dev + '/busnum')), int(read(dev + '/devnum')))
+        desc = read(dev + '/descriptors', binary=True)
+        total = struct.unpack('<H', desc[20:22])[0] if len(desc) >= 22 else 0
+        if total == DOCK:
+            on_dock(dev, node, st)
+        else:
+            on_casting(dev, node, st)
+    except (OSError, ValueError) as e:
+        log(f'{dev}: {e}', syslog.LOG_WARNING)
+        restore_bus(st)
+    finally:
+        save_state(st)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

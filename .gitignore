@@ -1,0 +1,62 @@
+# --- vendor software & firmware blobs (proprietary; never publish) ---
+vendor/*
+!vendor/MANIFEST.md
+YealinkPod.data
+*.dylib
+*.plugin/
+*.driver/
+ypod.raw
+ypod/
+*.xz
+
+# --- license / provisioning / activation files ---
+License_*.dat
+*.lic
+*.license
+*.dat
+
+# --- USB & network captures (contain device serial numbers, MACs, hostnames) ---
+*.pcap
+*.pcapng
+*.pcapng.gz
+*.cap
+captures/*.bin
+captures/*.raw
+
+# --- test-rig artifacts / logs ---
+*.log
+logs/
+*.bin
+/run/
+
+# --- secrets, keys, local config ---
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets/
+local/
+notes.private*
+
+# --- build outputs ---
+build/
+dist/
+*.deb
+*.buildinfo
+*.changes
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+__pycache__/
+*.pyc
+
+# --- editors / OS ---
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# --- vendor documents (not ours to redistribute) ---
+docs/*.pdf

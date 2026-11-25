@@ -1,0 +1,2 @@
+# Yealink WPP30: let the logged-in user query the pod (wpp30ctl info) through its HID interface.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="6993", ATTRS{idProduct}=="b090", TAG+="uaccess"

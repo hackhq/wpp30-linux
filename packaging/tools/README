@@ -1,0 +1,11 @@
+wpp30-tools
+===================
+wpp30ctl status          current mode, camera and sound card
+wpp30ctl info            room name, room device, pod firmware, Wi-Fi network
+wpp30ctl mode cast       BYOD off: screen casting only (instant, no reconnect)
+wpp30ctl mode byod       BYOD on: room camera, microphone and speaker
+wpp30ctl autostart off   do not enable BYOD when the pod is plugged in
+wpp30ctl autostart on    enable BYOD when the pod is plugged in (default)
+wpp30ctl watch           follow state changes
+
+Add --json to status, info and watch for machine-readable output.

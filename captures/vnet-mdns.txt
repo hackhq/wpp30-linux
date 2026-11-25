@@ -1,0 +1,47 @@
+# vnet evidence — decoded DNS-SD from the pod, and service fingerprints
+# Collected over tools/ylbridge.py on a Linux TAP interface; values redacted.
+#
+# Tunnel framing (bulk EP 0x83 IN / EP 0x03 OUT):
+#   <u16 length = ethernet_frame_len + 4> <Ethernet frame> 0xDEADBEEF
+# First observed frames were plain IPv4/IPv6 mDNS from 192.168.133.1:
+#   5e 00 | 33 33 00 00 00 16 | <pod MAC> | 86 dd ...   (IPv6 mDNS multicast)
+#   0c 01 | 01 00 5e 00 00 fb | <pod MAC> | 08 00 ...   (IPv4 mDNS multicast, 224.0.0.251)
+
+## DNS-SD answers to a PTR query for _yldevds-v1._udp.local
+
+AN PTR   _yldevds-v1._udp.local                         ttl=10  NNNNNNN@WPP30-REDACTED._yldevds-v1._udp.local
+AR SRV   NNNNNNN@WPP30-REDACTED._yldevds-v1._udp.local  ttl=10  port=62100 target=WPP30-REDACTED.local prio=0
+AR TXT   NNNNNNN@WPP30-REDACTED._yldevds-v1._udp.local  ttl=10  txtver=2.0 | <opaque binary blob ~200 B>
+AR A     WPP30-REDACTED.local                           ttl=10  192.168.133.1
+
+AN PTR   _services._dns-sd._udp.local                   ttl=10  _yldevds-v1._udp.local
+AN PTR   _services._dns-sd._udp.local                   ttl=10  _yldevds._udp.local
+
+## Printable strings inside the pod's own announce (files redacted)
+
+  _yldevds-v1 · _udp · local
+  discover_info
+  sn=SN-REDACTED
+  swver=270.360.0.10
+  ipv4=192.168.133.1
+  netmaskv4=255.255.255.0
+  mac=MAC-REDACTED
+  NNNNNNN@WPP30-REDACTED
+
+## TCP service fingerprints on 192.168.133.1 (pod)
+# nmap -sT -Pn -p-  ->  62100, 63003, 63008, 64310, 64311, 64312, 65000, 65001, 65201 open
+# raw probes: RTSP OPTIONS, HTTP GET, bare CRLF
+
+  62100  reply: 00
+  63003  reply: 00
+  65001  reply: 80 01 00 04 70 69 6e 67 00 00 00 00 00        ("...ping" — UCP heartbeat)
+  65201  reply: 47 53 4d 55 00 00 00 00 1e 00 00 00 05 00 00 00
+                3b 33 36 36 2e 30 2e 30 2e 30 2e 34 2e 31 38 2e 30 3b 32 37 30 2e 33 36 30 2e 30 2e 31 30
+                ("GSMU" + "366.0.0.0.4.18.0;270.360.0.10" — gadget + pod firmware)
+  63008, 64310, 64311, 64312, 65000  connect ok, no banner
+
+## Network sweep
+
+  nmap -sn 192.168.133.0/24  ->  only 192.168.133.1 (pod) and 192.168.133.2 (host)
+  ARP for the pod resolves to MAC-REDACTED; ping RTT ~1 ms over the tunnel.
+  => the room device is not an L3 neighbour on the pod's segment.

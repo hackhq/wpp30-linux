@@ -1,0 +1,3 @@
+# Yealink WPP30 presentation pod: switch to / stay in the BYOD ("dock") USB personality so the
+# room camera, microphone and speaker appear as standard UVC / USB-Audio devices.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="6993", ATTR{idProduct}=="b090", RUN+="/usr/lib/wpp30/wpp30-dock %S%p"

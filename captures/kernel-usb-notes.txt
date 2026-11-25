@@ -1,0 +1,47 @@
+# Linux kernel messages, curated excerpt (journalctl -k -o cat), redacted
+#
+# Representative sequence: the pod was plugged into Linux right after a Windows session,
+# so it came up in the DOCK personality. Note uvcvideo binding successfully, the benign
+# audio warnings, and the pod's own re-enumeration ~5 s later (no host request precedes it).
+
+usb 3-1: new high-speed USB device number N using xhci_hcd
+usb 3-1: New USB device found, idVendor=6993, idProduct=b090, bcdDevice= 2.02
+usb 3-1: Product: Yealink Room
+usb 3-1: Manufacturer: Yealink
+usb-storage 3-1:1.0: USB Mass Storage device detected
+scsi host0: usb-storage 3-1:1.0
+input: Yealink Yealink Room Consumer Control as /devices/.../input/inputN
+input: Yealink Yealink Room as /devices/.../input/inputN
+input: Yealink Yealink Room Keyboard as /devices/.../input/inputN
+hid-multitouch 0003:6993:B090.NNNN: input,hiddev0,hidraw1: USB HID v1.10 Device [Yealink Yealink Room] on usb-...-1/input1
+hid-generic 0003:6993:B090.NNNN: hiddev1,hidraw2: USB HID v1.10 Device [Yealink Yealink Room] on usb-...-1/input3
+
+# --- the camera appears ---
+uvcvideo 3-1:1.6: Found UVC 1.00 device Yealink Room (6993:b090)
+usb 3-1: 9:1: cannot get freq at ep 0x86          # room mic  (benign)
+usb 3-1: 10:1: cannot get freq at ep 0x5          # room speaker (benign)
+
+# --- a second later, while a capture is attempted ---
+uvcvideo 3-1:1.6: UVC non compliance: GET_DEF control 13 on unit 1 returned 1 bytes when we expected 8
+
+# --- ~5 s after enumeration the pod drops off the bus by itself ---
+uvcvideo 3-1:1.7: Non-zero status (-71) in video completion handler.   # repeated 5x (EPROTO)
+usb 3-1: USB disconnect, device number N
+
+# --- it comes back immediately in the CASTING personality (6 interfaces, no camera) ---
+usb 3-1: new high-speed USB device number N+1 using xhci_hcd
+usb 3-1: New USB device found, idVendor=6993, idProduct=b090, bcdDevice= 2.02
+usb-storage 3-1:1.0: USB Mass Storage device detected
+hid-multitouch 0003:6993:B090.NNNN: ... on usb-...-1/input1
+hid-generic    0003:6993:B090.NNNN: ... on usb-...-1/input3
+# (no uvcvideo line: the camera interface no longer exists)
+
+# v4l2 side, during the dock window:
+#   /dev/videoN  name="Yealink Room: Yealink Room Camera"   x2 (VC/VS pair)
+#   permissions root:video 0660, udev uaccess ACL arrives a few ms after the node appears
+#   ffmpeg negotiates "Video: mjpeg ... 640x360" then:
+#     [v4l2] Dequeued v4l2 buffer contains corrupted data (0 bytes).   (repeated ~46x)
+#     [v4l2] ioctl(VIDIOC_DQBUF): No such device
+#
+# Related, from a run with uvcvideo and snd_usb_audio both unloaded (blacklisted):
+#   identical disconnect at ~5 s -> the switch is not caused by driver probing.

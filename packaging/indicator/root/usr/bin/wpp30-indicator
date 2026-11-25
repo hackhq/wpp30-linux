@@ -1,0 +1,412 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tray icon and small window for a Yealink WPP30 pod.
+
+Shows whether BYOD (room camera, microphone and speaker) is on, lets you switch it on and off,
+and shows which room the pod is paired with. All logic lives in wpp30ctl (package
+wpp30-tools); this program only displays its state and calls it.
+
+    wpp30-indicator                open the window (starts the tray icon if needed)
+    wpp30-indicator --background   tray icon only
+
+It is not meant to run all the time. A udev rule starts it (as a systemd user service) when the
+pod is plugged in, and it quits once the pod has been unplugged for a minute. Plugging the pod
+back in during that minute cancels the countdown. It never quits while its window is open.
+"""
+import json, sys, time
+
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib, Gtk
+
+AppIndicator = None
+for _ns in ('AyatanaAppIndicator3', 'AppIndicator3'):
+    try:
+        gi.require_version(_ns, '0.1')
+        AppIndicator = getattr(__import__('gi.repository', fromlist=[_ns]), _ns)
+        break
+    except (ValueError, ImportError, AttributeError):
+        continue
+
+APP_ID = 'io.github.xezpeleta.Wpp30Indicator'
+WPP30CTL = '/usr/bin/wpp30ctl'
+POLL_PRESENT_SECONDS = 2
+POLL_ABSENT_SECONDS = 5
+QUIT_AFTER_ABSENT_SECONDS = 60
+ICON_ON = 'camera-web-symbolic'
+ICON_OFF = 'camera-disabled-symbolic'
+
+STATE_TEXT = {
+    'absent': 'Pod not connected',
+    'switching': 'Switching mode…',
+    'byod': 'BYOD on: room camera, microphone and speaker',
+    'byod-off': 'BYOD off: screen casting only',
+    'casting': 'Screen casting only',
+    'unknown': 'Pod connected',
+}
+
+
+def tray_available():
+    """True if the desktop has a StatusNotifier (tray) host."""
+    if AppIndicator is None:
+        return False
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                              'org.freedesktop.DBus', 'NameHasOwner',
+                              GLib.Variant('(s)', ('org.kde.StatusNotifierWatcher',)),
+                              GLib.VariantType('(b)'), Gio.DBusCallFlags.NONE, 2000, None)
+        return reply.unpack()[0]
+    except GLib.Error:
+        return False
+
+
+def run_ctl(args, callback):
+    """Run wpp30ctl asynchronously; callback(ok, stdout)."""
+    try:
+        proc = Gio.Subprocess.new([WPP30CTL] + args,
+                                  Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+    except GLib.Error:
+        callback(False, '')
+        return
+
+    def done(p, res):
+        try:
+            _, out, _ = p.communicate_utf8_finish(res)
+            callback(p.get_successful(), out or '')
+        except GLib.Error:
+            callback(False, '')
+    proc.communicate_utf8_async(None, None, done)
+
+
+def run_ctl_json(args, callback):
+    def parse(ok, out):
+        try:
+            callback(json.loads(out))
+        except ValueError:
+            callback(None)
+    run_ctl(args, parse)
+
+
+BYOD_SUBTITLE = {
+    'absent': 'Pod not connected',
+    'switching': 'Switching…',
+    'byod': 'On',
+    'byod-off': 'Off: screen casting only',
+    'casting': 'Off: screen casting only',
+    'unknown': '',
+}
+DETAIL_ROWS = [('camera', 'Camera'), ('sound', 'Sound card'),
+               ('wifi_network', 'Pod network'), ('pod_firmware', 'Pod firmware')]
+CSS = b"""
+.wpp30-title { font-size: 1.4em; font-weight: bold; }
+.wpp30-list { border-radius: 8px; }
+.wpp30-list row { padding: 10px 12px; }
+"""
+
+
+def boxed_list():
+    """A framed list with separators between rows, in the style of GNOME settings panels."""
+    listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    listbox.get_style_context().add_class('wpp30-list')
+
+    def separators(row, before):
+        row.set_header(Gtk.Separator() if before else None)
+    listbox.set_header_func(separators)
+    frame = Gtk.Frame(shadow_type=Gtk.ShadowType.IN)
+    frame.add(listbox)
+    return frame, listbox
+
+
+def list_row(listbox, child):
+    row = Gtk.ListBoxRow(activatable=False, selectable=False)
+    row.add(child)
+    listbox.add(row)
+    return row
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Yealink Room')
+        self.app = app
+        self.set_default_size(420, -1)
+        self.set_resizable(False)
+        self.set_icon_name(ICON_ON)
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            self.get_screen(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin=24)
+        self.add(box)
+
+        # heading: the room, and the room device underneath
+        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.title_label = Gtk.Label(xalign=0, wrap=True)
+        self.title_label.get_style_context().add_class('wpp30-title')
+        self.subtitle_label = Gtk.Label(xalign=0, wrap=True)
+        self.subtitle_label.get_style_context().add_class('dim-label')
+        heading.pack_start(self.title_label, False, False, 0)
+        heading.pack_start(self.subtitle_label, False, False, 0)
+        box.pack_start(heading, False, False, 0)
+
+        # controls
+        frame, controls = boxed_list()
+        self.byod_switch, self.byod_state = self._switch_row(
+            controls, 'Room camera, microphone and speaker', with_subtitle=True)
+        self._byod_handler = self.byod_switch.connect('state-set', self._on_byod)
+        self.auto_switch, _ = self._switch_row(controls, 'Turn on automatically when plugged in')
+        self._auto_handler = self.auto_switch.connect('state-set', self._on_autostart)
+        box.pack_start(frame, False, False, 0)
+
+        # read-only details
+        self.details_frame, details = boxed_list()
+        self.detail_rows = {}
+        for key, label in DETAIL_ROWS:
+            line = Gtk.Box(spacing=12)
+            line.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+            value = Gtk.Label(xalign=1, selectable=True, ellipsize=3)   # ellipsize at the end
+            value.get_style_context().add_class('dim-label')
+            line.pack_end(value, False, False, 0)
+            self.detail_rows[key] = (list_row(details, line), value)
+        box.pack_start(self.details_frame, False, False, 0)
+
+        self.connect('delete-event', lambda *_: self.hide() or True)
+        box.show_all()
+        self.update(app.status, app.info)
+
+    @staticmethod
+    def _switch_row(listbox, text, with_subtitle=False):
+        line = Gtk.Box(spacing=12)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+        labels.pack_start(Gtk.Label(label=text, xalign=0, wrap=True), False, False, 0)
+        subtitle = None
+        if with_subtitle:
+            subtitle = Gtk.Label(xalign=0, wrap=True)
+            subtitle.get_style_context().add_class('dim-label')
+            labels.pack_start(subtitle, False, False, 0)
+        line.pack_start(labels, True, True, 0)
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        line.pack_end(switch, False, False, 0)
+        list_row(listbox, line)
+        return switch, subtitle
+
+    def _set_switch(self, switch, handler, active):
+        switch.handler_block(handler)
+        switch.set_active(active)
+        switch.set_state(active)
+        switch.handler_unblock(handler)
+
+    def _on_byod(self, _switch, state):
+        self.app.set_byod(state)
+        return True                  # the real state is shown by the next status update
+
+    def _on_autostart(self, _switch, state):
+        self.app.set_autostart(state)
+        return True
+
+    def update(self, status, info):
+        status = status or {}
+        state = status.get('state', 'absent')
+        present = state != 'absent'
+        info = info if present and info else {}
+
+        self.title_label.set_text(info.get('room_name') or 'Yealink Room')
+        subtitle = info.get('room_device') or ('' if present else 'Pod not connected')
+        self.subtitle_label.set_text(subtitle)
+        self.subtitle_label.set_visible(bool(subtitle))
+
+        self.byod_state.set_text(status.get('note') or BYOD_SUBTITLE.get(state, ''))
+        self._set_switch(self.byod_switch, self._byod_handler, state == 'byod')
+        self.byod_switch.set_sensitive(present and state != 'switching')
+        self._set_switch(self.auto_switch, self._auto_handler, status.get('autostart', True))
+
+        values = dict(info)
+        if present:
+            values['camera'] = status.get('camera')
+            card = status.get('sound_card')
+            values['sound'] = f'{card["id"]} (card {card["index"]})' if card else None
+        shown = 0
+        for key, (row, value) in self.detail_rows.items():
+            text = values.get(key)
+            row.set_visible(bool(text))
+            value.set_text(str(text) if text else '')
+            shown += bool(text)
+        self.details_frame.set_visible(shown > 0)
+        self.resize(420, 1)          # shrink again when rows disappear
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID,
+                         flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.status = None
+        self.info = None
+        self.window = None
+        self.indicator = None
+        self.menu_items = {}
+        self._handlers = {}
+        self._busy = False
+        self._poll_id = 0
+        self._started = False
+        self._absent_since = None    # monotonic time the pod was last seen leaving
+
+    # ------------------------------------------------------------------ lifecycle
+
+    def do_command_line(self, command_line):
+        background = '--background' in command_line.get_arguments()[1:]
+        if not self._started:
+            self._started = True
+            self.hold()              # keep running without a window
+            if tray_available():
+                self._build_indicator()
+            self._refresh()
+        if not background:
+            self.show_window()
+        return 0
+
+    def show_window(self, *_):
+        if not self.window:
+            self.window = Window(self)
+        self.window.present()
+
+    # ------------------------------------------------------------------ tray
+
+    def _build_indicator(self):
+        self.indicator = AppIndicator.Indicator.new(
+            'wpp30', ICON_OFF, AppIndicator.IndicatorCategory.HARDWARE)
+        self.indicator.set_title('Yealink Room')
+        menu = Gtk.Menu()
+
+        def label_item(key):
+            item = Gtk.MenuItem(label='')
+            item.set_sensitive(False)
+            menu.append(item)
+            self.menu_items[key] = item
+            return item
+
+        # One greyed-out heading (the room), then the switch. Rows are never hidden after
+        # creation: the tray menu protocol does not reliably show them again.
+        label_item('heading')
+        byod = Gtk.CheckMenuItem(label='Use room camera, microphone and speaker')
+        self._handlers['byod'] = byod.connect('toggled', lambda i: self.set_byod(i.get_active()))
+        menu.append(byod)
+        self.menu_items['byod'] = byod
+        menu.append(Gtk.SeparatorMenuItem())
+        auto = Gtk.CheckMenuItem(label='Turn on automatically when plugged in')
+        self._handlers['auto'] = auto.connect('toggled',
+                                              lambda i: self.set_autostart(i.get_active()))
+        menu.append(auto)
+        self.menu_items['auto'] = auto
+        details = Gtk.MenuItem(label='Details…')
+        details.connect('activate', self.show_window)
+        menu.append(details)
+        quit_item = Gtk.MenuItem(label='Quit')
+        quit_item.connect('activate', lambda *_: self.quit())
+        menu.append(quit_item)
+        menu.show_all()
+        self.indicator.set_menu(menu)
+        self.indicator.set_status(AppIndicator.IndicatorStatus.PASSIVE)
+
+    def _set_check(self, key, active):
+        item = self.menu_items[key]
+        item.handler_block(self._handlers[key])
+        item.set_active(active)
+        item.handler_unblock(self._handlers[key])
+
+    def _update_indicator(self):
+        if self.indicator is None:
+            return
+        state = (self.status or {}).get('state', 'absent')
+        present = state != 'absent'
+        self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE if present
+                                  else AppIndicator.IndicatorStatus.PASSIVE)
+        self.indicator.set_icon_full(ICON_ON if state == 'byod' else ICON_OFF,
+                                     STATE_TEXT.get(state, ''))
+        heading = (self.info or {}).get('room_name') or 'Yealink room'
+        note = (self.status or {}).get('note')
+        if note:
+            heading = note
+        elif state == 'switching':
+            heading += ' (switching…)'
+        self.menu_items['heading'].set_label(heading)
+        self._set_check('byod', state == 'byod')
+        self.menu_items['byod'].set_sensitive(present and state != 'switching')
+        self._set_check('auto', (self.status or {}).get('autostart', True))
+
+    # ------------------------------------------------------------------ state
+
+    def _schedule(self, seconds):
+        if self._poll_id:
+            GLib.source_remove(self._poll_id)
+        self._poll_id = GLib.timeout_add_seconds(seconds, self._on_timeout)
+
+    def _on_timeout(self):
+        self._poll_id = 0
+        self._refresh()
+        return GLib.SOURCE_REMOVE
+
+    def _refresh(self):
+        if self._busy:
+            return
+        self._busy = True
+        run_ctl_json(['status', '--json'], self._on_status)
+
+    def _on_status(self, status):
+        self._busy = False
+        old = (self.status or {}).get('state')
+        self.status = status or {'state': 'absent', 'autostart': True,
+                                 'note': None if status else 'wpp30ctl is not available'}
+        state = self.status.get('state', 'absent')
+        if state == 'absent':
+            self.info = None
+        elif self.info is None and self.status.get('present') and state != 'switching':
+            self.info = {}           # mark as requested
+            run_ctl_json(['info', '--json'], self._on_info)
+        # Quit once the pod has been gone for a while; seeing it again cancels the countdown.
+        # "switching" (the pod is briefly off the bus while it changes mode) is not "absent".
+        if state != 'absent':
+            self._absent_since = None
+        elif self._absent_since is None:
+            self._absent_since = time.monotonic()
+        elif time.monotonic() - self._absent_since >= QUIT_AFTER_ABSENT_SECONDS and \
+                not (self.window and self.window.get_visible()):
+            self.quit()
+            return
+        if state == 'byod' and old in ('switching', 'casting', 'absent'):
+            self._notify('Room camera, microphone and speaker are ready')
+        self._update_views()
+        self._schedule(POLL_PRESENT_SECONDS if state != 'absent' else POLL_ABSENT_SECONDS)
+
+    def _on_info(self, info):
+        if not info or info.get('error'):
+            self.info = None         # try again on the next poll
+            return
+        self.info = info
+        self._update_views()
+
+    def _update_views(self):
+        self._update_indicator()
+        if self.window:
+            self.window.update(self.status, self.info)
+
+    def _notify(self, text):
+        note = Gio.Notification.new('Yealink Room')
+        note.set_body(text)
+        note.set_icon(Gio.ThemedIcon.new(ICON_ON))
+        self.send_notification('byod-ready', note)
+
+    # ------------------------------------------------------------------ actions
+
+    def set_byod(self, on):
+        if self.status:
+            self.status['state'] = 'switching'
+            self._update_views()
+        run_ctl(['mode', 'byod' if on else 'cast'], lambda *_: self._refresh())
+
+    def set_autostart(self, on):
+        run_ctl(['autostart', 'on' if on else 'off'], lambda *_: self._refresh())
+
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))
