@@ -7,6 +7,8 @@ as an ordinary webcam and sound card, with an optional tray icon to switch BYOD 
 
 Not affiliated with or endorsed by Yealink.
 
+**Website and install instructions: <https://xezpeleta.github.io/wpp30-linux/>**
+
 ## Packages
 
 | package | what it adds | needs |
@@ -15,7 +17,24 @@ Not affiliated with or endorsed by Yealink.
 | `wpp30-tools` | `wpp30ctl`: status, room information, BYOD on/off | `wpp30-byod` |
 | `wpp30-indicator` | a tray icon and small window: BYOD on/off, room details | `wpp30-tools` |
 
-The first one is enough for BYOD to work. Install all three if you want the tray icon:
+The first one is enough for BYOD to work. Installing `wpp30-indicator` brings in all three.
+
+## Install
+
+**From the APT repository** (new versions arrive with your normal system updates):
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://xezpeleta.github.io/wpp30-linux/wpp30-linux.asc \
+     -o /etc/apt/keyrings/wpp30-linux.asc
+echo "deb [signed-by=/etc/apt/keyrings/wpp30-linux.asc] https://xezpeleta.github.io/wpp30-linux/apt stable main" \
+     | sudo tee /etc/apt/sources.list.d/wpp30-linux.list
+sudo apt update
+sudo apt install wpp30-indicator
+```
+
+**Or one time, from downloaded files**: get the three `.deb` files from the
+[latest release](../../releases/latest) and run:
 
 ```bash
 sudo apt install ./wpp30-byod_1.0.0_all.deb ./wpp30-tools_1.0.0_all.deb \
@@ -24,11 +43,7 @@ sudo apt install ./wpp30-byod_1.0.0_all.deb ./wpp30-tools_1.0.0_all.deb \
 
 ## BYOD
 
-```bash
-sudo apt install ./wpp30-byod_1.0.0_all.deb
-```
-
-Plug the pod in. After 10–20 seconds (the pod reconnects once or twice on its own) you get:
+Package `wpp30-byod`. Plug the pod in. After 10–20 seconds (the pod reconnects once or twice on its own) you get:
 
 * a camera named **Yealink Room Camera** (standard UVC, MJPEG up to 1920×1080),
 * a sound card named **Yealink Room** with the room microphone and speaker,
@@ -39,9 +54,7 @@ room device the pod is paired with.
 
 ## wpp30ctl (optional)
 
-```bash
-sudo apt install ./wpp30-tools_1.0.0_all.deb
-```
+Package `wpp30-tools`.
 
 ```
 wpp30ctl status          current mode, camera and sound card
@@ -60,11 +73,7 @@ goes through polkit (no password for the logged-in local user).
 
 ## Tray icon (optional)
 
-```bash
-sudo apt install ./wpp30-tools_1.0.0_all.deb ./wpp30-indicator_1.0.0_all.deb
-```
-
-No log-out is needed. Plug the pod in and a camera icon appears in the system tray. Its menu shows the room name,
+Package `wpp30-indicator`. No log-out is needed. Plug the pod in and a camera icon appears in the system tray. Its menu shows the room name,
 switches BYOD on and off, and sets whether BYOD starts when the pod is plugged in.
 **Details…** opens a small window with the same controls, and a notification tells you when
 the room devices are ready.
@@ -133,6 +142,15 @@ its HID interface, without reconnecting. `wpp30ctl` and the tray icon use that.
 
 Details and the evidence behind it: [`docs/how-it-works.md`](docs/how-it-works.md).
 
+## Website and APT repository
+
+The website (`site/`) and the signed APT repository are published to GitHub Pages by
+`./packaging/publish-site.sh`. It downloads the `.deb` files of every GitHub release, builds
+the repository index, signs it and replaces the `gh-pages` branch. Run it after each release.
+
+The signing key lives outside the repository, in `~/.local/share/wpp30-linux/gnupg` on the
+maintainer's machine. Without it the APT repository cannot be updated for existing users.
+
 ## Building the packages
 
 ```bash
@@ -150,6 +168,8 @@ packaging/
   byod/                                 wpp30-byod: udev rule + wpp30-dock helper
   tools/                                wpp30-tools: wpp30ctl, polkit policy, udev rule
   indicator/                            wpp30-indicator: tray icon and window
+  make-apt-repo.py, publish-site.sh     build and publish the website and APT repository
+site/                                   the website (GitHub Pages)
 docs/
   how-it-works.md                       the mechanism, the evidence, what does not work
   research-notes.md                     original investigation notes (partly superseded)

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wpp30-linux: Yealink WPP30 room camera, mic and speaker on Linux</title>
+<meta name="description" content="Unofficial Linux packages that make the Yealink WPP30 presentation pod's BYOD mode work: the meeting room's camera, microphone and speaker appear as a normal webcam and sound card.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='10' width='26' height='12' rx='6' fill='none' stroke='%231a8f5c' stroke-width='2.5'/%3E%3Ccircle cx='10' cy='16' r='2.5' fill='%231a8f5c'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #fbfbf9; --surface: #ffffff; --text: #1d2420; --muted: #5d6963; --line: #dfe4e0;
+  --accent: #14784d; --accent-soft: #e4f3ec; --code-bg: #f1f3f1;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121614; --surface: #1a201d; --text: #e7ece9; --muted: #9aa8a1; --line: #2c3530;
+    --accent: #4fd19a; --accent-soft: #17302a; --code-bg: #0e1210;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, "Noto Sans", sans-serif;
+}
+a { color: var(--accent); text-underline-offset: 3px; }
+.wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+header.top { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; }
+header.top .name { font-weight: 700; letter-spacing: -0.01em; color: var(--text); text-decoration: none; }
+header.top nav a { margin-left: 18px; font-size: 0.93em; color: var(--muted); text-decoration: none; }
+header.top nav a:hover { color: var(--accent); }
+
+.hero { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 28px; align-items: center; padding: 36px 0 44px; }
+.hero h1 { font-size: clamp(1.9rem, 4.6vw, 2.9rem); line-height: 1.12; letter-spacing: -0.025em; margin: 0 0 16px; }
+.hero p.lead { font-size: 1.1rem; color: var(--muted); margin: 0 0 24px; max-width: 34em; }
+.hero svg { width: 100%; height: auto; color: var(--accent); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.btn {
+  display: inline-block; padding: 10px 18px; border-radius: 9px; font-weight: 600;
+  text-decoration: none; border: 1.5px solid var(--accent);
+}
+.btn.primary { background: var(--accent); color: var(--bg); }
+.btn.ghost { color: var(--accent); }
+.note { font-size: 0.88em; color: var(--muted); margin-top: 18px; }
+
+section { padding: 34px 0; border-top: 1px solid var(--line); }
+h2 { font-size: 1.5rem; letter-spacing: -0.015em; margin: 0 0 6px; }
+h3 { font-size: 1.08rem; margin: 26px 0 8px; }
+p.sub { color: var(--muted); margin: 0 0 18px; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.card h3 { margin: 0 0 6px; font-size: 1.02rem; }
+.card p { margin: 0; color: var(--muted); font-size: 0.94em; }
+.card code { font-size: 0.9em; }
+
+.choice { display: grid; grid-template-columns: 1fr; gap: 18px; margin-top: 18px; }
+.choice > div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+.choice h3 { margin-top: 0; }
+.tag { display: inline-block; font-size: 0.74em; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 99px; vertical-align: 2px; margin-left: 6px; }
+
+.code { position: relative; margin: 10px 0; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 9px;
+  padding: 14px 16px; overflow-x: auto; font-size: 0.84rem; line-height: 1.55; margin: 0; }
+.code pre { padding-top: 40px; }
+code { font-family: ui-monospace, "Ubuntu Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace; }
+p code, li code, td code { background: var(--code-bg); padding: 1px 5px; border-radius: 5px; font-size: 0.88em; }
+.code button {
+  position: absolute; right: 8px; top: 8px; font: inherit; font-size: 0.78rem;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 2px 9px; cursor: pointer;
+}
+.code button:hover { color: var(--accent); border-color: var(--accent); }
+ol.steps { padding-left: 1.2em; margin: 0; }
+ol.steps li { margin: 6px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.94em; }
+td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; width: 34%; }
+ul.plain { padding-left: 1.15em; margin: 8px 0; }
+ul.plain li { margin: 6px 0; }
+footer { border-top: 1px solid var(--line); padding: 26px 0 46px; color: var(--muted); font-size: 0.88em; }
+
+@media (max-width: 760px) {
+  .hero { grid-template-columns: 1fr; padding-top: 12px; }
+  .hero svg { max-width: 420px; margin: 0 auto; display: block; order: -1; }
+  .cards { grid-template-columns: 1fr; }
+  header.top nav a:not(.keep) { display: none; }
+  th { width: 40%; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <a class="name" href="#">wpp30-linux</a>
+  <nav>
+    <a href="#install">Install</a>
+    <a href="#use">Use</a>
+    <a href="#how">How it works</a>
+    <a class="keep" href="{{REPO_URL}}">GitHub</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <div>
+    <h1>The meeting room's camera, mic and speaker, on Linux</h1>
+    <p class="lead">The Yealink WPP30 pod shares your screen on Linux out of the box, but its BYOD mode
+      only works on Windows and macOS. These packages make it work on Linux: plug the pod in and the
+      room devices show up as an ordinary webcam and sound card.</p>
+    <div class="buttons">
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn ghost" href="{{REPO_URL}}">Source on GitHub</a>
+    </div>
+    <p class="note">Unofficial. Not affiliated with or endorsed by Yealink.</p>
+  </div>
+
+  <!-- Original line drawing of a presentation pod; not a reproduction of any photograph. -->
+  <svg viewBox="36 22 468 246" role="img" aria-label="Line drawing of a wireless presentation pod with a short USB-C cable"
+       fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="rotate(-25 240 150)">
+      <!-- body -->
+      <rect x="40" y="110" width="250" height="74" rx="37"/>
+      <rect x="48" y="118" width="234" height="58" rx="29" stroke-width="1.5" opacity="0.55"/>
+      <!-- button with light ring -->
+      <circle cx="84" cy="147" r="22"/>
+      <circle cx="84" cy="147" r="14" stroke-width="1.5"/>
+      <!-- status light -->
+      <circle cx="218" cy="147" r="3.2" fill="currentColor" stroke="none"/>
+      <!-- strain relief and cable -->
+      <path d="M290 137 C304 139 312 142 322 143 M290 157 C304 155 312 152 322 151"/>
+      <path d="M322 143 H392 M322 151 H392"/>
+      <!-- USB-C plug -->
+      <rect x="392" y="132" width="46" height="30" rx="6"/>
+      <rect x="438" y="139" width="17" height="16" rx="5"/>
+      <!-- tethered USB-A adapter -->
+      <path d="M408 162 C410 186 420 196 436 196" stroke-width="2"/>
+      <rect x="436" y="182" width="34" height="28" rx="4"/>
+      <rect x="470" y="186" width="22" height="20" rx="1.5"/>
+      <path d="M476 193 h4 M476 199 h4" stroke-width="2"/>
+    </g>
+  </svg>
+</div>
+
+<section id="what">
+  <h2>What you get</h2>
+  <p class="sub">One cable. After 10–20 seconds the room is available to any meeting application.</p>
+  <div class="cards">
+    <div class="card"><h3>Room camera</h3><p>A standard webcam named “Yealink Room Camera”, up to 1920×1080.</p></div>
+    <div class="card"><h3>Room microphone and speaker</h3><p>A standard sound card named “Yealink Room”.</p></div>
+    <div class="card"><h3>Screen sharing, as before</h3><p>The pod keeps working as an external display over the same cable.</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <p class="sub">For Ubuntu and Debian. Pick one of the two ways; both install the same packages.</p>
+
+  <div class="choice">
+    <div>
+      <h3>APT repository <span class="tag">stays updated</span></h3>
+      <p>Add the repository once; new versions then arrive with your normal system updates.</p>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL {{BASE_URL}}/wpp30-linux.asc \
+     -o /etc/apt/keyrings/wpp30-linux.asc
+echo "deb [signed-by=/etc/apt/keyrings/wpp30-linux.asc] {{BASE_URL}}/apt stable main" \
+     | sudo tee /etc/apt/sources.list.d/wpp30-linux.list
+sudo apt update
+sudo apt install wpp30-indicator</code></pre>
+      <p class="note">The first two commands store the key that signs the repository. The third adds the repository.</p>
+    </div>
+    <div>
+      <h3>Download the packages <span class="tag">one time</span></h3>
+      <p>Get the three <code>.deb</code> files of version {{VERSION}} from the
+        <a href="{{REPO_URL}}/releases/latest">latest release</a>, then, in the folder you saved them to:</p>
+<pre><code>sudo apt install ./wpp30-byod_{{VERSION}}_all.deb \
+                 ./wpp30-tools_{{VERSION}}_all.deb \
+                 ./wpp30-indicator_{{VERSION}}_all.deb</code></pre>
+      <p class="note">To update later, download and install the newer files the same way.</p>
+    </div>
+  </div>
+
+  <h3>Which packages?</h3>
+  <table>
+    <tr><th><code>wpp30-byod</code></th><td>BYOD itself: room camera, microphone and speaker. Enough on its own if you want nothing else.</td></tr>
+    <tr><th><code>wpp30-tools</code></th><td>The <code>wpp30ctl</code> command: status, room information, BYOD on and off.</td></tr>
+    <tr><th><code>wpp30-indicator</code></th><td>A tray icon and small window. Installing it brings in the other two.</td></tr>
+  </table>
+</section>
+
+<section id="use">
+  <h2>Using it</h2>
+  <ol class="steps">
+    <li>Plug the pod into a USB-C port that supports video output. No log-out or restart is needed after installing.</li>
+    <li>Wait 10–20 seconds. The pod reconnects once or twice on its own, then a notification says the room devices are ready.</li>
+    <li>In your meeting application, choose <strong>Yealink Room Camera</strong> and the <strong>Yealink Room</strong> microphone and speaker.</li>
+  </ol>
+
+  <h3>Tray icon</h3>
+  <p>A camera icon appears in the system tray while the pod is connected. Its menu shows the room you are connected to
+    and switches BYOD off and on instantly, for when you only want to share your screen. Nothing runs in the
+    background while the pod is unplugged.</p>
+
+  <h3>Command line</h3>
+<pre><code>wpp30ctl status          # current mode, camera and sound card
+wpp30ctl info            # room name, room device, pod firmware
+wpp30ctl mode cast       # BYOD off: screen casting only
+wpp30ctl mode byod       # BYOD on
+wpp30ctl autostart off   # do not enable BYOD when the pod is plugged in</code></pre>
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <p>The pod has two USB modes: one for screen casting, and one that adds the room camera, microphone and speaker.
+    It only stays in the second mode for computers that read a particular descriptor (the Microsoft OS 2.0 descriptor)
+    before configuring the device. Windows does that on every plug; Linux never does.</p>
+  <p><code>wpp30-byod</code> installs a small helper that sends that one standard, read-only request at the right
+    moment. After that the stock Linux camera and audio drivers do the rest. There is no kernel module and no Yealink
+    software involved, and nothing is written to the pod.</p>
+  <p>The full explanation, with the evidence, is in
+    <a href="{{REPO_URL}}/blob/main/docs/how-it-works.md">docs/how-it-works.md</a>.</p>
+</section>
+
+<section id="status">
+  <h2>Tested with</h2>
+  <table>
+    <tr><th>System</th><td>Ubuntu 26.04, GNOME 50 on Wayland</td></tr>
+    <tr><th>Pod firmware</th><td>270.360.0.10</td></tr>
+    <tr><th>Room device</th><td>Yealink MeetingBoard Pro, with BYOD enabled</td></tr>
+    <tr><th>Verified</th><td>Camera video, microphone recording, screen sharing, BYOD on and off, tray icon</td></tr>
+    <tr><th>Scope</th><td>One pod in two rooms. Reports from other setups are welcome.</td></tr>
+  </table>
+
+  <h3>Good to know</h3>
+  <ul class="plain">
+    <li>While the pod switches modes (about 8 seconds), other USB devices newly plugged into the same USB bus stay inactive until it finishes.</li>
+    <li>The tray icon needs a system tray. Ubuntu has one by default; on stock GNOME only the window is available.</li>
+    <li><code>wpp30ctl</code> and the tray icon talk to the pod over an undocumented vendor protocol that a firmware update could change. BYOD itself does not depend on it.</li>
+    <li>Problems and results from other hardware: please open an <a href="{{REPO_URL}}/issues">issue on GitHub</a>.</li>
+  </ul>
+
+  <h3>Remove</h3>
+<pre><code>sudo apt remove wpp30-indicator wpp30-tools wpp30-byod
+sudo rm -f /etc/apt/sources.list.d/wpp30-linux.list /etc/apt/keyrings/wpp30-linux.asc</code></pre>
+</section>
+
+<footer>
+  wpp30-linux is free software under the <a href="{{REPO_URL}}/blob/main/LICENSE">GPL-3.0-or-later</a> licence.
+  Yealink and WPP30 are names of their owner, used here only to say what the software works with.
+  The drawing above is an original sketch.
+</footer>
+
+</div>
+<script>
+// "Copy" buttons on code blocks
+for (const pre of document.querySelectorAll('pre')) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Copy';
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(pre.querySelector('code').innerText);
+      button.textContent = 'Copied';
+    } catch (e) {
+      button.textContent = 'Select and copy';
+    }
+    setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+  });
+  const box = document.createElement('div');
+  box.className = 'code';
+  pre.replaceWith(box);
+  box.append(button, pre);
+}
+</script>
+</body>
+</html>
