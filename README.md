@@ -41,6 +41,16 @@ sudo apt install ./wpp30-byod_1.0.0_all.deb ./wpp30-tools_1.0.0_all.deb \
                  ./wpp30-indicator_1.0.0_all.deb
 ```
 
+**On Arch Linux / Omarchy** (build from this repository):
+
+```bash
+./packaging/build-arch.sh
+sudo pacman -U dist/wpp30-byod-*.pkg.tar.zst dist/wpp30-tools-*.pkg.tar.zst \
+               dist/wpp30-indicator-*.pkg.tar.zst
+```
+
+Or run `cd packaging/arch && makepkg -si` directly.
+
 ## BYOD
 
 Package `wpp30-byod`. Plug the pod in. After 10–20 seconds (the pod reconnects once or twice on its own) you get:
@@ -126,7 +136,8 @@ Disable without uninstalling:
 sudo mkdir -p /etc/wpp30 && sudo touch /etc/wpp30/disabled
 ```
 
-Uninstall: `sudo apt remove wpp30-indicator wpp30-tools wpp30-byod`.
+Uninstall: `sudo apt remove wpp30-indicator wpp30-tools wpp30-byod` (Debian/Ubuntu) or
+`sudo pacman -R wpp30-indicator wpp30-tools wpp30-byod` (Arch/Omarchy).
 
 ## How it works
 
@@ -153,18 +164,29 @@ maintainer's machine. Without it the APT repository cannot be updated for existi
 
 ## Building the packages
 
+Debian / Ubuntu (`.deb`, needs only `dpkg-deb`):
+
 ```bash
 ./packaging/build-deb.sh             # writes the three packages to dist/
 VERSION=1.1.0 ./packaging/build-deb.sh
 ```
 
-Needs only `dpkg-deb`. All packages are `Architecture: all`.
+Arch Linux / Omarchy (`.pkg.tar.zst`, needs `makepkg`):
+
+```bash
+./packaging/build-arch.sh            # writes the three packages to dist/
+VERSION=1.1.0 ./packaging/build-arch.sh
+```
+
+All packages are architecture-independent (`all` / `any`).
 
 ## Repository layout
 
 ```
 packaging/
   build-deb.sh                          builds the three .deb packages
+  build-arch.sh                         builds the three Arch/Omarchy .pkg.tar.zst packages
+  arch/                                 Arch split PKGBUILD and .install hooks
   byod/                                 wpp30-byod: udev rule + wpp30-dock helper
   tools/                                wpp30-tools: wpp30ctl, polkit policy, udev rule
   indicator/                            wpp30-indicator: tray icon and window
