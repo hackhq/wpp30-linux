@@ -46,21 +46,6 @@ STATE_TEXT = {
 }
 
 
-def tray_available():
-    """True if the desktop has a StatusNotifier (tray) host."""
-    if AppIndicator is None:
-        return False
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        reply = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
-                              'org.freedesktop.DBus', 'NameHasOwner',
-                              GLib.Variant('(s)', ('org.kde.StatusNotifierWatcher',)),
-                              GLib.VariantType('(b)'), Gio.DBusCallFlags.NONE, 2000, None)
-        return reply.unpack()[0]
-    except GLib.Error:
-        return False
-
-
 def run_ctl(args, callback):
     """Run wpp30ctl asynchronously; callback(ok, stdout)."""
     try:
@@ -248,6 +233,7 @@ class App(Gtk.Application):
         self._handlers = {}
         self._busy = False
         self._poll_id = 0
+        self._tray_watch_id = 0
         self._started = False
         self._absent_since = None    # monotonic time the pod was last seen leaving
 
@@ -258,12 +244,17 @@ class App(Gtk.Application):
         if not self._started:
             self._started = True
             self.hold()              # keep running without a window
-            if tray_available():
-                self._build_indicator()
+            self._watch_tray()
             self._refresh()
         if not background:
             self.show_window()
         return 0
+
+    def do_shutdown(self):
+        if self._tray_watch_id:
+            Gio.bus_unwatch_name(self._tray_watch_id)
+            self._tray_watch_id = 0
+        Gtk.Application.do_shutdown(self)
 
     def show_window(self, *_):
         if not self.window:
@@ -271,6 +262,19 @@ class App(Gtk.Application):
         self.window.present()
 
     # ------------------------------------------------------------------ tray
+
+    def _watch_tray(self):
+        """Watch for a StatusNotifier host so the tray appears even if the shell starts later."""
+        if AppIndicator is None or self._tray_watch_id:
+            return
+        self._tray_watch_id = Gio.bus_watch_name(
+            Gio.BusType.SESSION, 'org.kde.StatusNotifierWatcher',
+            Gio.BusNameWatcherFlags.NONE, self._on_tray_appeared, None)
+
+    def _on_tray_appeared(self, _conn, _name, _owner):
+        if self.indicator is None:
+            self._build_indicator()
+        self._update_indicator()
 
     def _build_indicator(self):
         self.indicator = AppIndicator.Indicator.new(
