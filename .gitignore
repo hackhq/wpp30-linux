@@ -43,6 +43,9 @@ notes.private*
 build/
 dist/
 *.deb
+*.pkg.tar.*
+packaging/arch/pkg/
+packaging/arch/src/
 *.buildinfo
 *.changes
 debian/.debhelper/

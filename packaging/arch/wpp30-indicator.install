@@ -1,0 +1,18 @@
+post_install() {
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload || true
+        # start the tray icon for a pod that is already plugged in
+        udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=6993 \
+            --attr-match=idProduct=b090 || true
+    fi
+}
+
+post_upgrade() {
+    post_install
+}
+
+post_remove() {
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload || true
+    fi
+}

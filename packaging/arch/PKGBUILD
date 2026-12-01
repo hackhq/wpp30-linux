@@ -1,0 +1,60 @@
+# Maintainer: wpp30-linux contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+pkgbase=wpp30-linux
+pkgname=('wpp30-byod' 'wpp30-tools' 'wpp30-indicator')
+pkgver=1.0.0
+pkgrel=1
+arch=('any')
+url='https://github.com/xezpeleta/wpp30-linux'
+license=('GPL-3.0-or-later')
+options=('!debug' '!strip')
+
+_repo_root() {
+    printf '%s\n' "${WPP30_SOURCE_DIR:-$(realpath "$startdir/../..")}"
+}
+
+_install_subpkg() {
+    local subpkg="$1"
+    local pkg="$2"
+    local root
+    root="$(_repo_root)"
+
+    install -d "$pkgdir/usr/share/doc/$pkg" "$pkgdir/usr/share/licenses/$pkg"
+    cp -r --preserve=mode,links,timestamps "$root/packaging/$subpkg/root/." "$pkgdir/"
+    find "$pkgdir" -name __pycache__ -prune -exec rm -rf {} +
+    chmod -R u=rwX,go=rX "$pkgdir"
+    install -m 644 "$root/packaging/$subpkg/README" "$pkgdir/usr/share/doc/$pkg/README"
+    install -m 644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkg/LICENSE"
+}
+
+package_wpp30-byod() {
+    pkgdesc='BYOD camera, microphone and speaker for the Yealink WPP30 pod'
+    depends=('python' 'systemd')
+    conflicts=('yealink-wpp30-byod')
+    replaces=('yealink-wpp30-byod')
+    install=wpp30-byod.install
+
+    _install_subpkg byod wpp30-byod
+}
+
+package_wpp30-tools() {
+    pkgdesc='Status, room information and mode control for the Yealink WPP30 pod'
+    depends=('python' 'systemd' 'polkit' "wpp30-byod=$pkgver")
+    conflicts=('yealink-wpp30-tools')
+    replaces=('yealink-wpp30-tools')
+    install=wpp30-tools.install
+
+    _install_subpkg tools wpp30-tools
+}
+
+package_wpp30-indicator() {
+    pkgdesc='Tray icon for the Yealink WPP30 pod'
+    depends=('python' 'python-gobject' 'gtk3' 'libayatana-appindicator' "wpp30-tools=$pkgver")
+    conflicts=('yealink-wpp30-indicator')
+    replaces=('yealink-wpp30-indicator')
+    backup=('etc/xdg/autostart/io.github.xezpeleta.Wpp30Indicator.desktop')
+    install=wpp30-indicator.install
+
+    _install_subpkg indicator wpp30-indicator
+}

@@ -226,6 +226,8 @@ def make_fake_gi():
 def load_indicator_module():
     modules, state = make_fake_gi()
     saved = {name: sys.modules.get(name) for name in modules}
+    prev_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     sys.modules.update(modules)
     try:
         loader = importlib.machinery.SourceFileLoader("wpp30_indicator_test", str(INDICATOR_PATH))
@@ -233,6 +235,7 @@ def load_indicator_module():
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
     finally:
+        sys.dont_write_bytecode = prev_bytecode
         for name, orig in saved.items():
             if orig is None:
                 sys.modules.pop(name, None)
