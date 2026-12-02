@@ -10,13 +10,13 @@
 The setting is the flag file /etc/wpp30/disabled, which the wpp30-byod helper
 honours. Run through pkexec by wpp30ctl; takes no other input than the command name.
 """
-import glob, os, struct, subprocess, sys, syslog
+import glob, os, subprocess, sys, syslog
 
 VID, PID = '6993', 'b090'
 FLAG_DIR = '/etc/wpp30'
 FLAG = FLAG_DIR + '/disabled'
 DOCK_HELPER = '/usr/lib/wpp30/wpp30-dock'
-DOCK = 658
+UVC_CLASS = 0x0E
 
 
 def find_pod():
@@ -30,11 +30,23 @@ def find_pod():
     return None
 
 
+def has_uvc(desc):
+    i = 0
+    while i + 2 <= len(desc):
+        blen, btype = desc[i], desc[i + 1]
+        if blen == 0 or i + blen > len(desc):
+            break
+        if btype == 4 and blen >= 9 and desc[i + 5] == UVC_CLASS:
+            return True
+        i += blen
+    return False
+
+
 def is_dock(dev):
     try:
-        desc = open(dev + '/descriptors', 'rb').read()
-        return struct.unpack('<H', desc[20:22])[0] == DOCK
-    except (OSError, struct.error):
+        with open(dev + '/descriptors', 'rb') as f:
+            return has_uvc(f.read())
+    except OSError:
         return False
 
 

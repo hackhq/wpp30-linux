@@ -15,7 +15,7 @@ is in its casting USB mode makes the pod reconnect and goes through polkit.
 import argparse, glob, json, os, re, select, struct, subprocess, sys, time
 
 VID, PID = '6993', 'b090'
-CASTING, DOCK = 220, 658                     # wTotalLength of the two configuration descriptors
+UVC_CLASS = 0x0E                            # USB Video Class (present only in BYOD dock mode)
 DISABLED_FLAG = '/etc/wpp30/disabled'
 HELPER_STATE = '/run/wpp30.json'
 MODE_HELPER = '/usr/lib/wpp30/wpp30-mode'
@@ -36,13 +36,28 @@ def find_pod():
     return None
 
 
+def classify_descriptors(desc):
+    has_iface = False
+    i = 0
+    while i + 2 <= len(desc):
+        blen, btype = desc[i], desc[i + 1]
+        if blen == 0 or i + blen > len(desc):
+            break
+        if btype == 4 and blen >= 9:
+            has_iface = True
+            if desc[i + 5] == UVC_CLASS:
+                return 'byod'
+        i += blen
+    return 'casting' if has_iface else 'unknown'
+
+
 def personality(dev):
     try:
-        desc = open(dev + '/descriptors', 'rb').read()
-        total = struct.unpack('<H', desc[20:22])[0]
-    except (OSError, struct.error):
+        with open(dev + '/descriptors', 'rb') as f:
+            desc = f.read()
+    except OSError:
         return 'unknown'
-    return {CASTING: 'casting', DOCK: 'byod'}.get(total, 'unknown')
+    return classify_descriptors(desc)
 
 
 def autostart():

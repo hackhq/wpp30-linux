@@ -29,7 +29,7 @@ import ctypes, fcntl, json, os, struct, subprocess, sys, syslog, time
 
 USBDEVFS_CONTROL = 0xC0185500        # _IOWR('U', 0, struct usbdevfs_ctrltransfer), 64-bit
 MSOS2 = (0xC0, 0x01, 0x0000, 0x0007, 0x00A6)   # bmRequestType, bRequest, wValue, wIndex, wLength
-CASTING, DOCK = 220, 658             # wTotalLength of the two configuration descriptors
+UVC_CLASS = 0x0E                     # USB Video Class (present only in the dock personality)
 STATE = '/run/wpp30.json'
 RETRY_WINDOW = 30                    # s: casting seen this soon after a dock attempt = failure
 MAX_FAILS = 3
@@ -173,6 +173,19 @@ def on_dock(dev, node, st):
     st['dock_attempt'] = time.time()
 
 
+def has_uvc(desc):
+    """True if raw sysfs USB descriptors include a UVC (Video) interface."""
+    i = 0
+    while i + 2 <= len(desc):
+        blen, btype = desc[i], desc[i + 1]
+        if blen == 0 or i + blen > len(desc):
+            break
+        if btype == 4 and blen >= 9 and desc[i + 5] == UVC_CLASS:
+            return True
+        i += blen
+    return False
+
+
 def main():
     syslog.openlog('wpp30', syslog.LOG_PID, syslog.LOG_DAEMON)
     st = load_state()
@@ -191,8 +204,7 @@ def main():
             return 0
         node = '/dev/bus/usb/%03d/%03d' % (int(read(dev + '/busnum')), int(read(dev + '/devnum')))
         desc = read(dev + '/descriptors', binary=True)
-        total = struct.unpack('<H', desc[20:22])[0] if len(desc) >= 22 else 0
-        if total == DOCK:
+        if has_uvc(desc):
             on_dock(dev, node, st)
         else:
             on_casting(dev, node, st)
